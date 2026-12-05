@@ -22,6 +22,26 @@
         </encoder>
     </appender>
 
+    <!--
+      AWS identity federation test (logger "wif"): the structured fields (wif.stage, http.*, token.* ...) only fit a
+      JSON line, so they go to their own file, one JSON object per line. The short message of each event also reaches
+      the console and project-api.log above, because the logger is additive.
+    -->
+    <appender name="WIF_JSON" class="ch.qos.logback.core.rolling.RollingFileAppender">
+        <file>${logPath}/wif.log</file>
+        <rollingPolicy class="ch.qos.logback.core.rolling.SizeAndTimeBasedRollingPolicy">
+            <fileNamePattern>${logPath}/wif.%d{yyyy-MM-dd}.%i.log</fileNamePattern>
+            <maxFileSize>10MB</maxFileSize>
+            <maxHistory>30</maxHistory>
+            <totalSizeCap>200MB</totalSizeCap>
+        </rollingPolicy>
+        <encoder class="net.logstash.logback.encoder.LogstashEncoder"/>
+    </appender>
+
+    <logger name="wif" level="INFO">
+        <appender-ref ref="WIF_JSON"/>
+    </logger>
+
     <logger name="org.springframework" level="WARN"/>
     <logger name="org.apache" level="WARN"/>
 

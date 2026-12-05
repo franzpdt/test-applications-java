@@ -7,6 +7,8 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPResponse;
 import com.example.projectapi.model.Project;
 import com.example.projectapi.model.ProjectStatus;
 import com.example.projectapi.repository.ProjectRepository;
+import com.example.projectapi.wif.WifCaller;
+import com.example.projectapi.wif.WifConfig;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
@@ -30,6 +32,9 @@ public class LambdaHandler implements RequestHandler<APIGatewayV2HTTPEvent, APIG
     private static final ObjectMapper mapper = new ObjectMapper()
             .registerModule(new JavaTimeModule())
             .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+
+    private static volatile boolean wifCallerInitialised;
+    private static WifCaller wifCaller;
 
     static {
         log.info("LambdaHandler — seeding {} projects", 5);
@@ -70,6 +75,10 @@ public class LambdaHandler implements RequestHandler<APIGatewayV2HTTPEvent, APIG
                         log.warn("GET /api/projects/{} — not found", id);
                         return response(404, "Not Found");
                     }
+                }
+
+                if ("/api/wif/call".equals(path)) {
+                    return wifCall(params);
                 }
 
                 if ("/api/stress/memory".equals(path)) {
@@ -118,6 +127,35 @@ public class LambdaHandler implements RequestHandler<APIGatewayV2HTTPEvent, APIG
             log.error("{} {} — unhandled exception: {}", method, path, e.getMessage(), e);
             return response(500, "Internal Server Error: " + e.getMessage());
         }
+    }
+
+    /**
+     * AWS outbound identity federation test: get a token from AWS STS, call the target service with it
+     * and report what happened. Only available when WIF_TARGET_URL and WIF_AUDIENCES are set.
+     * Query parameters: case (ok, none, tampered, expired, wrong-aud, long-duration, wrong-tag), alg (ES384, RS256).
+     */
+    private APIGatewayV2HTTPResponse wifCall(Map<String, String> params) throws Exception {
+        WifCaller caller = wifCaller();
+        if (caller == null) {
+            log.warn("GET /api/wif/call — WIF_TARGET_URL / WIF_AUDIENCES not set, returning 404");
+            return response(404, "Not Found");
+        }
+        WifCaller.Result result = caller.call(params == null ? null : params.get("case"),
+                params == null ? null : params.get("alg"));
+        return response(result.status(), serialize(result.body()));
+    }
+
+    private static WifCaller wifCaller() {
+        if (!wifCallerInitialised) {
+            synchronized (LambdaHandler.class) {
+                if (!wifCallerInitialised) {
+                    WifConfig config = WifConfig.fromEnvironment();
+                    wifCaller = config == null ? null : WifCaller.fromEnvironment(config);
+                    wifCallerInitialised = true;
+                }
+            }
+        }
+        return wifCaller;
     }
 
     private String serialize(Object obj) {
