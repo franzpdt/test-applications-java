@@ -62,6 +62,17 @@ public final class StsWebIdentityClient {
         this.wifLog = wifLog;
     }
 
+    /** The STS endpoint this client sends to. */
+    URI endpoint() {
+        return endpoint;
+    }
+
+    /** The same client with a new HTTP client (a fresh connection); used by the cold-path probe. */
+    StsWebIdentityClient withNewHttpClient() {
+        return new StsWebIdentityClient(endpoint, region, credentials,
+                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build(), clock, wifLog);
+    }
+
     /** Uses {@code AWS_REGION} and the credentials from the environment (as set by Lambda); logs both stages. */
     public static StsWebIdentityClient fromEnvironment() {
         String region = System.getenv().getOrDefault("AWS_REGION", "us-east-1");

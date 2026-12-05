@@ -203,6 +203,14 @@ public class WifLog {
         }
     }
 
+    /** The timing of the first call in an execution environment (see {@link ColdPathTiming}). */
+    public void coldTiming(Map<String, Object> timing) {
+        Map<String, Object> fields = new LinkedHashMap<>();
+        fields.put("wif.stage", "cold.timing");
+        fields.put("wif.cold", timing);
+        LOG.info(Markers.appendEntries(fields), "wif cold.timing: {}", timing);
+    }
+
     private Map<String, String> bearerHeaders(Map<String, String> headers) {
         Map<String, String> out = new LinkedHashMap<>();
         headers.forEach((name, value) -> out.put(name,

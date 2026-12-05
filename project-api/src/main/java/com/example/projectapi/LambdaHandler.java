@@ -7,6 +7,7 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPResponse;
 import com.example.projectapi.model.Project;
 import com.example.projectapi.model.ProjectStatus;
 import com.example.projectapi.repository.ProjectRepository;
+import com.example.projectapi.wif.ColdPathTiming;
 import com.example.projectapi.wif.WifCaller;
 import com.example.projectapi.wif.WifConfig;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -149,8 +150,10 @@ public class LambdaHandler implements RequestHandler<APIGatewayV2HTTPEvent, APIG
         if (!wifCallerInitialised) {
             synchronized (LambdaHandler.class) {
                 if (!wifCallerInitialised) {
+                    long start = System.nanoTime();
                     WifConfig config = WifConfig.fromEnvironment();
                     wifCaller = config == null ? null : WifCaller.fromEnvironment(config);
+                    ColdPathTiming.recordCallerInit((System.nanoTime() - start) / 1_000_000);
                     wifCallerInitialised = true;
                 }
             }

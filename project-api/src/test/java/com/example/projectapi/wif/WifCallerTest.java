@@ -54,6 +54,7 @@ class WifCallerTest {
 
     @BeforeEach
     void setUp() throws Exception {
+        ColdPathTiming.claimFirstCall(); // the cold-path probe is tested on its own (coldCallIsTimedAndProbedOnce)
         wifLogger = (Logger) LoggerFactory.getLogger("wif");
         wifLogger.setLevel(Level.INFO);
         appender = new ListAppender<>();
@@ -309,6 +310,43 @@ class WifCallerTest {
         assertThat(last.get("wif.stage").asText()).isEqualTo("ec2.response");
         assertThat(last.get("error.type").asText()).isNotBlank();
         assertThat(appender.list.get(appender.list.size() - 1).getLevel()).isEqualTo(Level.WARN);
+    }
+
+    @Test
+    void coldCallIsTimedAndProbedOnce() throws Exception {
+        ColdPathTiming.reset();
+        ColdPathTiming.recordCallerInit(42);
+        WifCaller caller = caller(8);
+
+        WifCaller.Result first = caller.call("ok", null);
+        WifCaller.Result second = caller.call("ok", null);
+
+        JsonNode timing = json(first.body()).get("coldTiming");
+        assertThat(timing).isNotNull();
+        assertThat(timing.get("caller_init_ms").asLong()).isEqualTo(42);
+        assertThat(timing.get("jvm_uptime_at_call_ms").asLong()).isPositive();
+        assertThat(timing.get("sts_request_total_ms").asLong()).isGreaterThanOrEqualTo(timing.get("sts_http_send_ms").asLong());
+        assertThat(timing.has("target_http_send_ms")).isTrue();
+        assertThat(timing.has("call_total_ms")).isTrue();
+        JsonNode probe = timing.get("probe");
+        assertThat(probe.get("host").asText()).isEqualTo("localhost");
+        assertThat(probe.has("dns_ms")).isTrue();
+        assertThat(probe.has("tcp_connect_ms")).isTrue();
+        assertThat(probe.has("tls_handshake_ms")).as("http endpoint in the test: no TLS step").isFalse();
+        assertThat(probe.has("sts_http_send_fresh_connection_ms")).isTrue();
+        assertThat(probe.has("sts_http_send_reused_connection_ms")).isTrue();
+        // the probe asked STS twice more, the answer of the call itself is unchanged
+        assertThat(stsCalls.get()).isEqualTo(4);
+        assertThat(json(first.body()).get("result").asText()).isEqualTo("ok");
+        // only the first call of the environment is cold
+        assertThat(json(second.body()).has("coldTiming")).isFalse();
+        long coldLines = 0;
+        for (int i = 0; i < appender.list.size(); i++) {
+            if (logLine(i).get("wif.stage").asText().equals("cold.timing")) {
+                coldLines++;
+            }
+        }
+        assertThat(coldLines).isEqualTo(1);
     }
 
     @Test

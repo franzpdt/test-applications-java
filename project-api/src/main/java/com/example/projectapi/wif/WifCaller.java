@@ -93,6 +93,13 @@ public class WifCaller {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("case", useCase);
         body.put("algorithm", alg);
+        boolean cold = ColdPathTiming.claimFirstCall();
+        Map<String, Object> coldTiming = cold ? new LinkedHashMap<>() : null;
+        long callStart = System.nanoTime();
+        if (cold) {
+            coldTiming.put("jvm_uptime_at_call_ms", ColdPathTiming.jvmUptimeMillis());
+            coldTiming.put("caller_init_ms", ColdPathTiming.callerInitMillis());
+        }
 
         String token = null;
         if (!useCase.equals("none")) {
@@ -104,8 +111,13 @@ public class WifCaller {
             requestInfo.put("tags", request.tags());
             body.put("request", requestInfo);
             StsWebIdentityClient.TokenResult issued;
+            long stsStart = System.nanoTime();
             try {
                 issued = sts.getWebIdentityToken(request);
+                if (cold) {
+                    coldTiming.put("sts_request_total_ms", ColdPathTiming.ms(stsStart, System.nanoTime()));
+                    coldTiming.put("sts_http_send_ms", issued.exchange().durationMillis());
+                }
             } catch (StsWebIdentityClient.StsException e) {
                 body.put("result", "sts-denied");
                 Map<String, Object> stsInfo = new LinkedHashMap<>();
@@ -167,6 +179,13 @@ public class WifCaller {
         new java.util.TreeMap<>(response.headers().map())
                 .forEach((name, values) -> responseHeaders.put(name, String.join(", ", values)));
         wifLog.ec2Response(useCase, response.statusCode(), responseHeaders, response.body(), durationMillis);
+        if (cold) {
+            coldTiming.put("target_http_send_ms", durationMillis);
+            coldTiming.put("call_total_ms", ColdPathTiming.ms(callStart, System.nanoTime()));
+            coldTiming.put("probe", probe(tokenRequest("ok", alg)));
+            wifLog.coldTiming(coldTiming);
+            body.put("coldTiming", coldTiming);
+        }
 
         Map<String, Object> target = new LinkedHashMap<>();
         target.put("url", url);
@@ -175,6 +194,27 @@ public class WifCaller {
         body.put("target", target);
         body.put("result", response.statusCode() / 100 == 2 ? "ok" : "rejected-by-target");
         return new Result(200, body);
+    }
+
+    /**
+     * Repeats the network work of the first call on the now warm JVM: DNS, TCP and TLS on a plain socket, then the same
+     * token request through a new HTTP client (fresh connection) and through the existing one (reused connection).
+     * Failures are recorded, never thrown: the probe must not change the answer of the call.
+     */
+    private Map<String, Object> probe(StsWebIdentityClient.TokenRequest request) {
+        Map<String, Object> out = new LinkedHashMap<>(ColdPathTiming.probeNetwork(sts.endpoint()));
+        try {
+            StsWebIdentityClient fresh = sts.withNewHttpClient();
+            out.put("sts_http_send_fresh_connection_ms", fresh.getWebIdentityToken(request).exchange().durationMillis());
+        } catch (Exception e) {
+            out.put("sts_fresh_connection_error", e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
+        try {
+            out.put("sts_http_send_reused_connection_ms", sts.getWebIdentityToken(request).exchange().durationMillis());
+        } catch (Exception e) {
+            out.put("sts_reused_connection_error", e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
+        return out;
     }
 
     private StsWebIdentityClient.TokenRequest tokenRequest(String testCase, String alg) {
